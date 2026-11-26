@@ -22,6 +22,16 @@
     });
     var hint = document.getElementById("fs-email") && document.getElementById("fs-email").parentNode.querySelector(".fb-hint");
     if (hint) hint.textContent = "From your sign-in. Sign out at the bottom of the page to use another address.";
+    // "Log out" button at the right end of the top bar, on every page.
+    var bar = document.querySelector(".topbar-inner");
+    if (bar && !document.getElementById("logout")){
+      var lo = document.createElement("button");
+      lo.type = "button"; lo.id = "logout"; lo.className = "logout";
+      lo.textContent = "Log out";
+      lo.title = "Signed in as " + email + ". Log out to use another Harvard email on this device.";
+      lo.addEventListener("click", function(){ clearEmail(); location.reload(); });
+      bar.appendChild(lo);
+    }
     var foot = document.querySelector("main footer");
     if (foot && !document.getElementById("signed-in")){
       var p = document.createElement("p"); p.className = "signed-in"; p.id = "signed-in";
@@ -773,6 +783,13 @@
     var put = function(str, key, val){ val = encodeURIComponent(val); return str.split(encodeURIComponent(key)).join(val).split(key).join(val); };
     return put(put(t, "XLISTINGIDX", id), "xemailx@harvard.edu", email);
   }
+  // "Report a problem" form, prefilled with the listing ID (blank for a general report) and the signed-in email.
+  function reportUrl(id){
+    var t = String(CFG.reportTemplate || "");
+    if (!t) return "";
+    var put = function(str, key, val){ val = encodeURIComponent(val); return str.split(encodeURIComponent(key)).join(val).split(key).join(val); };
+    return put(put(t, "XLISTINGIDX", id || ""), "xemailx@harvard.edu", signedInEmail());
+  }
   // Photo links from the sheet: Drive uploads become thumbnails; other https links are tried as images.
   function driveId(link){ var m = String(link).match(/(?:[?&]id=|\/d\/)([A-Za-z0-9_-]{20,})/); return m ? m[1] : ""; }
   function photoSrc(link){ var id = driveId(link); return id ? "https://drive.google.com/thumbnail?id=" + id + "&sz=w800" : link; }
@@ -815,7 +832,8 @@
         '<dl class="fb-facts">' + facts + "</dl>" +
         (l.note ? '<p class="fb-note">' + esc(l.note) + "</p>" : "") +
         '<div class="fb-actions">' + actions + "</div>" +
-        '<div class="fb-seller"><span>Listing ' + esc(l.id) + '</span><span class="fb-verified">✓ Harvard seller</span></div>' +
+        '<div class="fb-seller"><span>Listing ' + esc(l.id) + '</span><span class="fb-verified">✓ Harvard seller</span>' +
+          (reportUrl(l.id) ? '<a class="fb-report" href="' + esc(reportUrl(l.id)) + '" target="_blank" rel="noopener" title="Report a scam, a safety worry or a problem with this listing">Report</a>' : "") + "</div>" +
       "</div></article>";
   }
   // CSV from Google Sheets "Publish to web" (handles quotes, commas and line breaks inside cells).
@@ -888,6 +906,12 @@
     fetch(CFG.csvUrl + bust).then(function(r){ if (!r.ok) throw new Error(r.status); return r.text(); }).then(function(text){
       state.listings = liveRows(text);
       $("fb-mode-text").textContent = "Live board: listings come from the team's Google Sheet. New posts can take a few minutes to appear.";
+      if (reportUrl("") && !$("fb-report-any")){
+        var a = document.createElement("a");
+        a.id = "fb-report-any"; a.className = "fb-linkbtn"; a.href = reportUrl(""); a.target = "_blank"; a.rel = "noopener";
+        a.textContent = "Report a problem ↗";
+        $("fb-mode").appendChild(a);
+      }
       render();
     }).catch(function(){
       state.mode = "local";

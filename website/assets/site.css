@@ -375,6 +375,8 @@
   .fb-note{ font-size:13px; color: var(--ink-soft); margin:0; }
   .fb-seller{ display:flex; align-items:center; gap:6px; font-size:12.5px; color: var(--ink-soft); margin-top:auto; padding-top:8px; border-top:1px dashed var(--line); }
   .fb-verified{ display:inline-flex; align-items:center; gap:3px; font-size:11px; font-weight:700; color: var(--accent-ink); }
+  .fb-report{ margin-left:auto; font-size:12px; color: var(--ink-soft); text-decoration: underline; text-underline-offset:2px; }
+  .fb-report:hover{ color: var(--warn); }
   .fb-actions{ display:flex; gap:8px; flex-wrap:wrap; }
   .fb-actions .btn{ padding:8px 14px; font-size:13.5px; }
   .fb-reserved-note{ font-size:12.5px; color: var(--amber); font-weight:600; }
@@ -584,6 +586,9 @@ html.gated .topbar, html.gated main{ display:none; }
 .gate-note{ font-size:12.5px !important; color: var(--ink-faint) !important; margin:14px 0 0 !important; }
 .signed-in{ font-size:13px; color: var(--ink-faint); margin:0 0 6px; }
 .signed-in button{ background:none; border:0; padding:0; font:inherit; color: var(--accent-ink); text-decoration:underline; cursor:pointer; }
+.logout{ flex:none; background:none; border:1px solid var(--line); border-radius:999px; padding:6px 12px;
+  font: 600 12.5px 'Work Sans', sans-serif; color: var(--ink-soft); cursor:pointer; white-space:nowrap; }
+.logout:hover{ border-color: var(--warn); color: var(--warn); }
 input.from-signin{ background: var(--paper) !important; color: var(--ink-soft) !important; }
 
 /* ===== Furniture board, live mode: the team's Google sell form ===== */

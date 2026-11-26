@@ -15,6 +15,8 @@
  *   - Update form    -> the seller confirms / declines / marks sold / withdraws; the buyer cancels;
  *                       either one reports whether the handoff happened.
  *   - Confirmation   -> buyer and seller get one email introducing them to each other.
+ *   - Report form    -> new row on Reports, the team is emailed; scam or safety reports (or reports from
+ *                       two different students) pause the listing until the team restores or removes it.
  *   - Daily check    -> releases requests the seller never answered, reminds sellers before their
  *                       pick-up-by date, expires old listings, and asks "did the handoff happen?".
  *
@@ -30,7 +32,8 @@
 var TAB = {
   HOW: 'How to use', LISTINGS: 'Listings', REQUESTS: 'Requests', PUBLIC: 'Public',
   DASH: 'Dashboard', SETTINGS: 'Settings', LOG: 'Log',
-  SELL_RESP: 'Sell responses', REQ_RESP: 'Request responses', UPD_RESP: 'Update responses'
+  SELL_RESP: 'Sell responses', REQ_RESP: 'Request responses', UPD_RESP: 'Update responses',
+  REPORTS: 'Reports', REP_RESP: 'Report responses'
 };
 
 var LISTING_COLS = ['Listing ID', 'Posted', 'Item', 'Category', 'Price ($)', 'Condition',
@@ -46,10 +49,27 @@ var REQUEST_COLS = ['Request ID', 'Received', 'Listing ID', 'Item', 'Buyer name'
 
 var LOG_COLS = ['When', 'Event', 'Listing ID', 'Request ID', 'Detail'];
 
+var REPORT_COLS = ['Report ID', 'Received', 'Listing ID', 'Item', 'Reason', 'Details', 'Screenshot', 'Reporter role',
+  'Reporter Harvard email', 'Status', 'Action taken', 'Team notes', 'Updated'];
+
 var LISTING_STATUS = { AVAILABLE: 'Available', REQUESTED: 'Requested', RESERVED: 'Reserved',
-  COMPLETED: 'Completed', SOLD: 'Sold elsewhere', WITHDRAWN: 'Withdrawn', EXPIRED: 'Expired', REJECTED: 'Rejected' };
+  COMPLETED: 'Completed', SOLD: 'Sold elsewhere', WITHDRAWN: 'Withdrawn', EXPIRED: 'Expired', REJECTED: 'Rejected',
+  REVIEW: 'Under review', REMOVED: 'Removed by team' };
 var REQUEST_STATUS = { PENDING: 'Pending', CONFIRMED: 'Confirmed', DECLINED: 'Declined', RELEASED: 'Released (no reply)',
   CANCELLED: 'Cancelled', COMPLETED: 'Completed', NOT_COMPLETED: 'Not completed', REJECTED: 'Rejected' };
+
+var REPORT_STATUS = { NEW: 'New', RESOLVED: 'Resolved', DISMISSED: 'Dismissed' };
+var REASON = {
+  SCAM: 'Looks like a scam (asks for a deposit, wire transfer or gift cards)',
+  UNSAFE: 'Rude, threatening or unsafe behavior',
+  NOT_AS_DESCRIBED: "The item isn't as described",
+  NO_SHOW: "The seller or buyer stopped replying or didn't show up",
+  WRONG_INFO: 'Wrong information on the listing',
+  WEBSITE: 'A problem with the website or a form',
+  OTHER: 'Something else'
+};
+var SERIOUS_REASONS = [REASON.SCAM, REASON.UNSAFE];   // these pause a listing straight away
+var ROLE = { BUYER: 'I requested this item', SELLER: 'I posted this item', OTHER: "I'm another student / it's not about one item" };
 
 var CATEGORIES = ['Beds & mattresses', 'Desks & chairs', 'Sofas & seating', 'Storage', 'Kitchen', 'Lamps & other'];
 var CONDITIONS = ['Like new', 'Good', 'Fair'];
@@ -69,7 +89,8 @@ var Q = {
   NAME: 'Your name', EMAIL: 'Your Harvard email',
   LISTING_ID: 'Listing ID', ARRIVAL: 'When do you arrive in Boston?', PICKUP: 'How will you collect it?',
   MESSAGE: 'Message to the seller (optional)',
-  CODE: 'Manage code', ACTION: 'What do you want to do?'
+  CODE: 'Manage code', ACTION: 'What do you want to do?',
+  REASON: 'What went wrong?', DETAILS: 'What happened?', ROLE: 'Who are you?', SCREENSHOT: 'Screenshot (optional)'
 };
 
 var ACTION = {
@@ -83,9 +104,12 @@ var SETTING = {
   REMIND_DAYS: 'Days before pick-up-by to remind the seller', CHECK_DAYS: 'Days after arrival to ask if the handoff happened',
   MOVING_DAYS: 'Moving days (separate with ;)', REQUIRE_LOGIN: 'Require Harvard Google sign-in on the forms (Yes/No)',
   SELL_LINK: 'Sell form link', REQUEST_LINK: 'Request form link', UPDATE_LINK: 'Update form link',
-  REQUEST_TEMPLATE: 'Request link template', SITE: 'Website furniture page'
+  REQUEST_TEMPLATE: 'Request link template', SITE: 'Website furniture page',
+  REPORT_LINK: 'Report form link', REPORT_TEMPLATE: 'Report link template',
+  REPORT_THRESHOLD: 'Reports from different students that pause a listing'
 };
 function actionTemplateKey_(action) { return 'Update link: ' + action; }
+function reportTemplateKey_(role) { return 'Report link: ' + role; }
 
 var HARVARD_RE = /^[^\s@]+@([a-z0-9-]+\.)*harvard\.edu$/i;
 // Placeholders written into the prefilled-link templates at setup, replaced when an email is sent.
@@ -102,13 +126,17 @@ function onOpen() {
     .addSeparator()
     .addItem('Add 7 sample listings (for testing)', 'addSampleListings')
     .addItem('Remove sample listings', 'removeSampleListings')
+    .addSeparator()
+    .addItem('Restore a listing after review', 'restoreListing')
+    .addItem('Remove a listing after review', 'removeListing')
     .addToUi();
 }
 
 function showLinks() {
   var s = settings_();
   SpreadsheetApp.getUi().alert('Form links',
-    'Sell: ' + s[SETTING.SELL_LINK] + '\n\nRequest: ' + s[SETTING.REQUEST_LINK] + '\n\nUpdate: ' + s[SETTING.UPDATE_LINK],
+    'Sell: ' + s[SETTING.SELL_LINK] + '\n\nRequest: ' + s[SETTING.REQUEST_LINK] + '\n\nUpdate: ' + s[SETTING.UPDATE_LINK] +
+    '\n\nReport a problem: ' + s[SETTING.REPORT_LINK],
     SpreadsheetApp.getUi().ButtonSet.OK);
 }
 
@@ -207,6 +235,8 @@ function setup() {
   ensureTab_(ss, TAB.DASH, null);
   ensureTab_(ss, TAB.SETTINGS, ['Setting', 'Value', 'Notes']);
   ensureTab_(ss, TAB.LOG, LOG_COLS);
+  ensureTab_(ss, TAB.REPORTS, REPORT_COLS);
+  reportStatusDropdown_(ss);
   writeDefaultSettings_(ss);
   writeHowTo_(ss);
   writePublic_(ss);
@@ -220,15 +250,22 @@ function setup() {
   var sell = getOrCreateForm_(props, 'SELL_FORM_ID', function () { return buildSellForm_(requireLogin); });
   var req = getOrCreateForm_(props, 'REQUEST_FORM_ID', function () { return buildRequestForm_(requireLogin, movingDays); });
   var upd = getOrCreateForm_(props, 'UPDATE_FORM_ID', function () { return buildUpdateForm_(requireLogin); });
+  var rep = getOrCreateForm_(props, 'REPORT_FORM_ID', function () { return buildReportForm_(requireLogin); });
 
   linkForm_(ss, sell, TAB.SELL_RESP);
   linkForm_(ss, req, TAB.REQ_RESP);
   linkForm_(ss, upd, TAB.UPD_RESP);
+  linkForm_(ss, rep, TAB.REP_RESP);
 
   // Links and prefilled-link templates the handlers use (no form calls needed while handling responses).
   setSetting_(SETTING.SELL_LINK, sell.getPublishedUrl());
   setSetting_(SETTING.REQUEST_LINK, req.getPublishedUrl());
   setSetting_(SETTING.UPDATE_LINK, upd.getPublishedUrl());
+  setSetting_(SETTING.REPORT_LINK, rep.getPublishedUrl());
+  setSetting_(SETTING.REPORT_TEMPLATE, prefill_(rep, [[Q.LISTING_ID, PH.LISTING], [Q.EMAIL, PH.EMAIL]]));
+  Object.keys(ROLE).forEach(function (k) {
+    setSetting_(reportTemplateKey_(ROLE[k]), prefill_(rep, [[Q.LISTING_ID, PH.LISTING], [Q.EMAIL, PH.EMAIL], [Q.ROLE, ROLE[k]]]));
+  });
   setSetting_(SETTING.REQUEST_TEMPLATE, prefill_(req, [[Q.LISTING_ID, PH.LISTING], [Q.EMAIL, PH.EMAIL]]));
   Object.keys(ACTION).forEach(function (k) {
     setSetting_(actionTemplateKey_(ACTION[k]),
@@ -246,7 +283,7 @@ function setup() {
   ss.setActiveSheet(ss.getSheetByName(TAB.SETTINGS));
   try {
     SpreadsheetApp.getUi().alert('Furniture board is set up',
-      'Your three form links are on the Settings tab.\n\nNext: publish the Public tab for the website ' +
+      'Your form links are on the Settings tab.\n\nNext: publish the Public tab for the website ' +
       '(File > Share > Publish to web > Public > Comma-separated values).', SpreadsheetApp.getUi().ButtonSet.OK);
   } catch (e) { /* no UI when run from the editor without the sheet open */ }
 }
@@ -286,7 +323,10 @@ function writeDefaultSettings_(ss) {
     [SETTING.SELL_LINK, '', 'Filled in by setup.'],
     [SETTING.REQUEST_LINK, '', 'Filled in by setup.'],
     [SETTING.UPDATE_LINK, '', 'Filled in by setup.'],
-    [SETTING.REQUEST_TEMPLATE, '', 'Filled in by setup. The website replaces XLISTINGIDX with a listing ID and xemailx@harvard.edu with the signed-in email.']
+    [SETTING.REQUEST_TEMPLATE, '', 'Filled in by setup. The website replaces XLISTINGIDX with a listing ID and xemailx@harvard.edu with the signed-in email.'],
+    [SETTING.REPORT_THRESHOLD, 2, 'Any report pauses a listing when this many different students have reported it. Scam and safety reports pause it straight away.'],
+    [SETTING.REPORT_LINK, '', 'Filled in by setup.'],
+    [SETTING.REPORT_TEMPLATE, '', 'Filled in by setup. Paste into reportTemplate in website/assets/furniture-config.js.']
   ];
   var existing = settings_();
   defaults.forEach(function (row) {
@@ -310,6 +350,8 @@ function writeHowTo_(ss) {
     ['Dashboard', 'Counts of listings and requests by status. "Completed" is the number of items that changed hands.'],
     ['Settings', 'Form links and the timings for reminders and expiry.'],
     ['Log', 'What the script did and when (IDs only, no names or emails).'],
+    ['Reports', 'Problems students reported. Scam and safety reports pause the listing ("Under review"). Use the Furniture board ' +
+      'menu to restore or remove it. For other reports, set Status to Resolved or Dismissed and add a note.'],
     ['Privacy', 'Listings and Requests hold students\' names and Harvard emails. Share this spreadsheet with the team only, ' +
       'and never publish any tab except Public.'],
     ['Fixing a problem', 'Furniture board menu > Run setup repairs missing tabs, forms and triggers without deleting data.']
@@ -330,6 +372,7 @@ function writePublic_(ss) {
 
 function writeDashboard_(ss) {
   var sh = ss.getSheetByName(TAB.DASH);
+  sh.clear();
   var rows = [['Listings by status', 'Count']];
   Object.keys(LISTING_STATUS).forEach(function (k) {
     rows.push([LISTING_STATUS[k], '=COUNTIF(Listings!T:T,A' + (rows.length + 1) + ')']);
@@ -339,11 +382,28 @@ function writeDashboard_(ss) {
   Object.keys(REQUEST_STATUS).forEach(function (k) {
     reqRows.push([REQUEST_STATUS[k], '=COUNTIF(Requests!J:J,A' + (start + reqRows.length) + ')']);
   });
+  var start2 = start + reqRows.length + 1;
+  var repRows = [['Reports by reason', 'Count']];
+  Object.keys(REASON).forEach(function (k) {
+    repRows.push([REASON[k], '=COUNTIF(Reports!E:E,A' + (start2 + repRows.length) + ')']);
+  });
   sh.getRange(1, 1, rows.length, 2).setValues(rows);
   sh.getRange(start, 1, reqRows.length, 2).setValues(reqRows);
+  sh.getRange(start2, 1, repRows.length, 2).setValues(repRows);
   sh.getRange(1, 1, 1, 2).setFontWeight('bold');
   sh.getRange(start, 1, 1, 2).setFontWeight('bold');
-  sh.setColumnWidth(1, 200);
+  sh.getRange(start2, 1, 1, 2).setFontWeight('bold');
+  sh.setColumnWidth(1, 380);
+}
+
+/** A Status dropdown on the Reports tab so the team can close reports by hand. */
+function reportStatusDropdown_(ss) {
+  try {
+    var col = REPORT_COLS.indexOf('Status') + 1;
+    var rule = SpreadsheetApp.newDataValidation()
+      .requireValueInList([REPORT_STATUS.NEW, REPORT_STATUS.RESOLVED, REPORT_STATUS.DISMISSED], true).build();
+    ss.getSheetByName(TAB.REPORTS).getRange(2, col, 999, 1).setDataValidation(rule);
+  } catch (e) { /* not essential */ }
 }
 
 function getOrCreateForm_(props, key, build) {
@@ -428,6 +488,23 @@ function buildUpdateForm_(requireLogin) {
   return f;
 }
 
+function buildReportForm_(requireLogin) {
+  var f = FormApp.create('Furniture board: report a problem');
+  f.setDescription('Tell the Housing Made EZ team about a scam, a safety worry, an item that isn\'t as described, or a problem ' +
+    'with the board. Your report is private: we never tell the other person who reported them. ' +
+    'If you are in danger, call 911 or Harvard University Police at 617-495-1212.');
+  f.addTextItem().setTitle(Q.LISTING_ID).setHelpText('Filled in when you click "Report" on a listing. Leave blank if it isn\'t about one item.');
+  f.addMultipleChoiceItem().setTitle(Q.REASON).setRequired(true)
+    .setChoiceValues(Object.keys(REASON).map(function (k) { return REASON[k]; }));
+  f.addParagraphTextItem().setTitle(Q.DETAILS).setRequired(true)
+    .setHelpText('What happened, and when? If someone asked you for money, say how and how much.');
+  f.addMultipleChoiceItem().setTitle(Q.ROLE).setRequired(true)
+    .setChoiceValues(Object.keys(ROLE).map(function (k) { return ROLE[k]; }));
+  harvardEmailItem_(f);
+  commonFormSettings_(f, requireLogin, 'Thanks for telling us. The team will look into it, and we\'ve emailed you a copy.');
+  return f;
+}
+
 function linkForm_(ss, form, tabName) {
   if (ss.getSheetByName(tabName)) return;
   form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
@@ -470,6 +547,7 @@ function onFormSubmit(e) {
     if (name === TAB.SELL_RESP) handleSell_(a);
     else if (name === TAB.REQ_RESP) handleRequest_(a);
     else if (name === TAB.UPD_RESP) handleUpdate_(a);
+    else if (name === TAB.REP_RESP) handleReport_(a);
   } finally {
     lock.releaseLock();
   }
@@ -507,7 +585,7 @@ function handleSell_(a) {
     summary_(row) +
     p_('Manage your listing:') +
     links_([[ACTION.SOLD, actionLink_(s, ACTION.SOLD, id, email, code)], [ACTION.WITHDRAW, actionLink_(s, ACTION.WITHDRAW, id, email, code)]]) +
-    p_("Didn't post this? Use \"" + ACTION.WITHDRAW + '" above to take it down.'));
+    p_("Didn't post this? Use \"" + ACTION.WITHDRAW + '" above to take it down.') + reportLine_(s, id, email, ROLE.SELLER));
 }
 
 function handleRequest_(a) {
@@ -555,12 +633,17 @@ function handleRequest_(a) {
     p_('Please answer within ' + days + ' days, or the item goes back on the board.') +
     links_([[ACTION.CONFIRM, actionLink_(s, ACTION.CONFIRM, listingId, sellerEmail, sellerCode)],
             [ACTION.DECLINE, actionLink_(s, ACTION.DECLINE, listingId, sellerEmail, sellerCode)]]) +
-    p_('When you confirm, we\'ll introduce you to each other by email.'));
+    p_('When you confirm, we\'ll introduce you to each other by email.') + reportLine_(s, listingId, sellerEmail, ROLE.SELLER));
   mail_(email, 'Request sent: ' + listing.get('Item') + ' (' + listingId + ')',
     p_('Hi ' + firstName_(buyerName) + ',') +
     p_('We\'ve asked the seller to confirm. They have ' + days + ' days to answer, and we\'ll email you either way.') +
     summary_(listing.toObject()) +
-    links_([[ACTION.CANCEL, actionLink_(s, ACTION.CANCEL, listingId, email, buyerCode)]]));
+    links_([[ACTION.CANCEL, actionLink_(s, ACTION.CANCEL, listingId, email, buyerCode)]]) + reportLine_(s, listingId, email, ROLE.BUYER));
+}
+
+/** The status a listing goes back to when its request ends: still paused if the team is reviewing it. */
+function reopen_(listing, status) {
+  return listing.get('Status') === LISTING_STATUS.REVIEW ? LISTING_STATUS.REVIEW : status;
 }
 
 function handleUpdate_(a) {
@@ -591,6 +674,8 @@ function handleUpdate_(a) {
   if (action === ACTION.CONFIRM || action === ACTION.DECLINE) {
     if (!isSeller) return deny('Only the seller can confirm or decline a request.');
     if (!req || req.get('Status') !== REQUEST_STATUS.PENDING) return deny('There is no request waiting for an answer on this item.');
+    if (action === ACTION.CONFIRM && listing.get('Status') === LISTING_STATUS.REVIEW)
+      return deny('This listing is paused while the team looks into a report, so the request can\'t be confirmed yet.');
     if (action === ACTION.CONFIRM) {
       req.set({ 'Status': REQUEST_STATUS.CONFIRMED, 'Updated': now });
       listing.set({ 'Status': LISTING_STATUS.RESERVED, 'Updated': now });
@@ -603,11 +688,11 @@ function handleUpdate_(a) {
              ['Payment the seller accepts', listing.get('Payment accepted')]]) +
         p_('Safety: see the item (in person or on a live video call) before paying, and never wire money.');
       // One email each, so "Reply" goes straight to the other person.
-      mail_(sellerEmail, 'You\'re matched: ' + item + ' (' + listingId + ')', intro, buyerEmail);
-      mail_(buyerEmail, 'You\'re matched: ' + item + ' (' + listingId + ')', intro, sellerEmail);
+      mail_(sellerEmail, 'You\'re matched: ' + item + ' (' + listingId + ')', intro + reportLine_(s, listingId, sellerEmail, ROLE.SELLER), buyerEmail);
+      mail_(buyerEmail, 'You\'re matched: ' + item + ' (' + listingId + ')', intro + reportLine_(s, listingId, buyerEmail, ROLE.BUYER), sellerEmail);
     } else {
       req.set({ 'Status': REQUEST_STATUS.DECLINED, 'Updated': now });
-      listing.set({ 'Status': LISTING_STATUS.AVAILABLE, 'Active request': '', 'Updated': now });
+      listing.set({ 'Status': reopen_(listing, LISTING_STATUS.AVAILABLE), 'Active request': '', 'Updated': now });
       log_('Request declined', listingId, req.get('Request ID'), '');
       mail_(buyerEmail, 'Update on ' + item, p_('Hi ' + firstName_(req.get('Buyer name')) + ',') +
         p_('The seller can\'t hold "' + esc_(item) + '" for you, so your request has been closed.') +
@@ -635,7 +720,7 @@ function handleUpdate_(a) {
     if (!isBuyer) return deny('Only the person who requested this item can cancel the request.');
     if ([REQUEST_STATUS.PENDING, REQUEST_STATUS.CONFIRMED].indexOf(req.get('Status')) < 0) return deny('This request is already closed.');
     req.set({ 'Status': REQUEST_STATUS.CANCELLED, 'Updated': now });
-    listing.set({ 'Status': LISTING_STATUS.AVAILABLE, 'Active request': '', 'Updated': now });
+    listing.set({ 'Status': reopen_(listing, LISTING_STATUS.AVAILABLE), 'Active request': '', 'Updated': now });
     log_('Request cancelled by buyer', listingId, req.get('Request ID'), '');
     mail_(sellerEmail, 'Request cancelled: ' + item, p_('Hi ' + firstName_(listing.get('Seller name')) + ',') +
       p_('The buyer cancelled their request, so "' + esc_(item) + '" is back on the board.'));
@@ -656,7 +741,7 @@ function handleUpdate_(a) {
     } else {
       var stillTime = listing.get('Pick up by') && startOfDay_(now) <= startOfDay_(listing.get('Pick up by'));
       req.set({ 'Status': REQUEST_STATUS.NOT_COMPLETED, 'Updated': now });
-      listing.set({ 'Status': stillTime ? LISTING_STATUS.AVAILABLE : LISTING_STATUS.EXPIRED, 'Active request': '', 'Updated': now });
+      listing.set({ 'Status': stillTime ? reopen_(listing, LISTING_STATUS.AVAILABLE) : LISTING_STATUS.EXPIRED, 'Active request': '', 'Updated': now });
       if (!stillTime) hidePhotos_(listing);
       log_('Handoff did not happen', listingId, req.get('Request ID'), isSeller ? 'reported by seller' : 'reported by buyer');
       mail_([sellerEmail, buyerEmail], 'Handoff not completed: ' + item,
@@ -666,6 +751,143 @@ function handleUpdate_(a) {
     return;
   }
   deny('We didn\'t recognise that action.');
+}
+
+/* ============================== Reports ============================== */
+
+function handleReport_(a) {
+  var email = clean_(a[Q.EMAIL]).toLowerCase();
+  if (!HARVARD_RE.test(email)) { log_('Report rejected: not a Harvard email', '', '', ''); return; }
+  addMissingHeaders_(TAB.REPORTS, REPORT_COLS);
+  var s = settings_();
+  var listingId = clean_(a[Q.LISTING_ID]).toUpperCase();
+  var reason = clean_(a[Q.REASON]) || REASON.OTHER;
+  var role = clean_(a[Q.ROLE]);
+  var details = clean_(a[Q.DETAILS]);
+  var lt = table_(TAB.LISTINGS), rt = table_(TAB.REPORTS);
+  var listing = listingId ? lt.find('Listing ID', listingId) : null;
+
+  // One open report per person per listing: a second one is added to the first instead of counting twice.
+  var dup = listingId ? rt.rows().filter(function (r) {
+    return r.get('Listing ID') === listingId && String(r.get('Reporter Harvard email')).toLowerCase() === email &&
+      r.get('Status') === REPORT_STATUS.NEW;
+  })[0] : null;
+  if (dup) {
+    dup.set({ 'Details': clean_(dup.get('Details') + '\n---\n' + reason + ': ' + details), 'Updated': new Date() });
+    log_('Report added to an open report', listingId, '', dup.get('Report ID'));
+    teamMail_('Follow-up on report ' + dup.get('Report ID') + ' (' + listingId + ')',
+      p_('The same student added to their open report.') + ul_([['Reason', reason], ['Details', details]]) + sheetLine_());
+    mail_(email, 'We\'ve added this to your report', p_('Thanks. We\'ve added this to your earlier report ' + dup.get('Report ID') + '.'));
+    return;
+  }
+
+  var id = nextId_(rt, 'Report ID', 'P-');
+  var shots = driveIds_(a[Q.SCREENSHOT]).map(function (fid, i) {
+    try { DriveApp.getFileById(fid).setName(id + '-screenshot-' + (i + 1)); } catch (e) { /* keep the link anyway */ }
+    return 'https://drive.google.com/file/d/' + fid + '/view';
+  });
+  rt.append({
+    'Report ID': id, 'Received': new Date(), 'Listing ID': listingId, 'Item': listing ? listing.get('Item') : (listingId ? '(no such listing)' : ''),
+    'Reason': reason, 'Details': details, 'Screenshot': shots.join(' '), 'Reporter role': role,
+    'Reporter Harvard email': email, 'Status': REPORT_STATUS.NEW, 'Action taken': '', 'Team notes': '', 'Updated': new Date()
+  });
+
+  // Pause the listing when the report is serious, or enough different students have reported it.
+  // A seller reporting a buyer doesn't pause their own listing.
+  var paused = false;
+  if (listing && [LISTING_STATUS.AVAILABLE, LISTING_STATUS.REQUESTED, LISTING_STATUS.RESERVED].indexOf(listing.get('Status')) >= 0 &&
+      email !== String(listing.get('Seller Harvard email')).toLowerCase()) {
+    var reporters = {};
+    rt.rows().forEach(function (r) {
+      if (r.get('Listing ID') === listingId && r.get('Status') === REPORT_STATUS.NEW) reporters[String(r.get('Reporter Harvard email')).toLowerCase()] = true;
+    });
+    var threshold = Number(s[SETTING.REPORT_THRESHOLD]) || 2;
+    if (SERIOUS_REASONS.indexOf(reason) >= 0 || Object.keys(reporters).length >= threshold) {
+      listing.set({ 'Status': LISTING_STATUS.REVIEW, 'Updated': new Date() });
+      rt.find('Report ID', id).set({ 'Action taken': 'Listing paused automatically' });
+      paused = true;
+      mail_(listing.get('Seller Harvard email'), 'Your listing is paused: ' + listing.get('Item') + ' (' + listingId + ')',
+        p_('Hi ' + firstName_(listing.get('Seller name')) + ',') +
+        p_('We\'ve paused your listing while the Housing Made EZ team checks something. You don\'t need to do anything; ' +
+          'we\'ll email you when it\'s back on the board, usually within a few days.'));
+    }
+  }
+  log_('Report received', listingId, '', id + (paused ? ', listing paused' : ''));
+
+  teamMail_((paused ? '[Listing paused] ' : '') + 'Report ' + id + ': ' + reason.split(' (')[0] + (listingId ? ' (' + listingId + ')' : ''),
+    p_('A student reported a problem on the furniture board.') +
+    ul_([['Report', id], ['Listing', listingId ? listingId + ' · ' + (listing ? listing.get('Item') + ' · ' + listing.get('Status') : 'not found') : 'none'],
+         ['Reason', reason], ['Details', details], ['Reporter', role + ', ' + email], ['Screenshot', shots.length ? shots.join(' ') : 'none']]) +
+    (paused ? p_('The listing is off the website. In the sheet, use <b>Furniture board → Restore a listing after review</b> or ' +
+      '<b>Remove a listing after review</b>.') : p_('Nothing was changed automatically. When you\'ve dealt with it, set the report\'s Status to Resolved or Dismissed.')) +
+    sheetLine_());
+  mail_(email, 'We got your report (' + id + ')',
+    p_('Thanks for telling us. The Housing Made EZ team will look into it. We never tell the other person who reported them.') +
+    ul_([['Report', id], ['Listing', listingId || 'none'], ['Reason', reason]]) +
+    (SERIOUS_REASONS.indexOf(reason) >= 0 ? p_('Until we\'ve checked: don\'t send money, and don\'t share your address. ' +
+      'If you feel unsafe, call 911 or Harvard University Police at 617-495-1212.') : ''));
+}
+
+/** Menu: put a paused listing back on the board. */
+function restoreListing() { reviewPrompt_('restore'); }
+/** Menu: take a paused (or any) listing off the board for good. */
+function removeListing() { reviewPrompt_('remove'); }
+
+function reviewPrompt_(decision) {
+  var ui = SpreadsheetApp.getUi();
+  var r = ui.prompt(decision === 'restore' ? 'Restore a listing' : 'Remove a listing',
+    'Listing ID (for example F-012). Its open reports will be marked Resolved' +
+    (decision === 'restore' ? ' and the listing goes back on the board.' : ', the listing comes off the board, and any request is cancelled.'),
+    ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  ui.alert(reviewListing_(r.getResponseText(), decision));
+}
+
+/** Restores or removes a listing after the team has looked at its reports. Returns a message for the team. */
+function reviewListing_(listingId, decision) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    listingId = String(listingId || '').trim().toUpperCase();
+    var lt = table_(TAB.LISTINGS), rt = table_(TAB.REQUESTS), pt = table_(TAB.REPORTS);
+    var listing = lt.find('Listing ID', listingId);
+    if (!listing) return 'There is no listing ' + listingId + '.';
+    var now = new Date(), item = listing.get('Item');
+    var req = listing.get('Active request') ? rt.find('Request ID', listing.get('Active request')) : null;
+    var reqOpen = req && [REQUEST_STATUS.PENDING, REQUEST_STATUS.CONFIRMED].indexOf(req.get('Status')) >= 0;
+    var msg;
+    if (decision === 'restore') {
+      if (listing.get('Status') !== LISTING_STATUS.REVIEW) return listingId + ' isn\'t paused (it is ' + listing.get('Status') + ').';
+      var back = !reqOpen ? LISTING_STATUS.AVAILABLE : req.get('Status') === REQUEST_STATUS.CONFIRMED ? LISTING_STATUS.RESERVED : LISTING_STATUS.REQUESTED;
+      if (!reqOpen && listing.get('Pick up by') && startOfDay_(listing.get('Pick up by')) < startOfDay_(now)) back = LISTING_STATUS.EXPIRED;
+      listing.set({ 'Status': back, 'Updated': now });
+      mail_(listing.get('Seller Harvard email'), 'Your listing is back: ' + item,
+        p_('Hi ' + firstName_(listing.get('Seller name')) + ',') + p_('Thanks for your patience. "' + esc_(item) + '" is ' +
+          (back === LISTING_STATUS.EXPIRED ? 'no longer paused, but its pick-up-by date has passed, so it has ended.' : 'back on the board.')));
+      msg = listingId + ' is restored (' + back + ').';
+    } else {
+      listing.set({ 'Status': LISTING_STATUS.REMOVED, 'Active request': '', 'Updated': now });
+      hidePhotos_(listing);
+      if (reqOpen) {
+        req.set({ 'Status': REQUEST_STATUS.CANCELLED, 'Updated': now });
+        mail_(req.get('Buyer Harvard email'), 'Update on ' + item, p_('Hi ' + firstName_(req.get('Buyer name')) + ',') +
+          p_('"' + esc_(item) + '" has been taken off the board, so your request is closed. Please don\'t send the seller any money for it.'));
+      }
+      mail_(listing.get('Seller Harvard email'), 'Your listing was removed: ' + item,
+        p_('Hi ' + firstName_(listing.get('Seller name')) + ',') +
+        p_('After a review, the Housing Made EZ team has taken "' + esc_(item) + '" off the board.') +
+        (String(settings_()[SETTING.TEAM_EMAIL] || '') ? p_('Questions? Reply to this email.') : ''));
+      msg = listingId + ' is removed' + (reqOpen ? ' and its request is cancelled.' : '.');
+    }
+    var closed = 0;
+    pt.rows().forEach(function (r) {
+      if (r.get('Listing ID') !== listingId || r.get('Status') !== REPORT_STATUS.NEW) return;
+      r.set({ 'Status': REPORT_STATUS.RESOLVED, 'Action taken': decision === 'restore' ? 'Listing restored' : 'Listing removed', 'Updated': now });
+      closed++;
+    });
+    log_(decision === 'restore' ? 'Listing restored after review' : 'Listing removed after review', listingId, reqOpen ? req.get('Request ID') : '', closed + ' report(s) resolved');
+    return msg + ' ' + closed + ' report(s) marked Resolved.';
+  } finally { lock.releaseLock(); }
 }
 
 /* ============================== Daily check ============================== */
@@ -688,7 +910,7 @@ function dailyCheck() {
       var listing = lt.find('Listing ID', req.get('Listing ID'));
       req.set({ 'Status': REQUEST_STATUS.RELEASED, 'Updated': new Date() });
       if (listing && listing.get('Active request') === req.get('Request ID')) {
-        listing.set({ 'Status': LISTING_STATUS.AVAILABLE, 'Active request': '', 'Updated': new Date() });
+        listing.set({ 'Status': reopen_(listing, LISTING_STATUS.AVAILABLE), 'Active request': '', 'Updated': new Date() });
       }
       log_('Request released (no reply)', req.get('Listing ID'), req.get('Request ID'), '');
       mail_(req.get('Buyer Harvard email'), 'No answer yet on ' + req.get('Item'),
@@ -856,6 +1078,14 @@ function actionLink_(s, action, listingId, email, code) {
   var v = {}; v[PH.LISTING] = listingId; v[PH.EMAIL] = email; v[PH.CODE] = code;
   return fill_(s[actionTemplateKey_(action)], v);
 }
+function reportLink_(s, listingId, email, role) {
+  var v = {}; v[PH.LISTING] = listingId; v[PH.EMAIL] = email;
+  return fill_(s[reportTemplateKey_(role)] || s[SETTING.REPORT_TEMPLATE], v);
+}
+function reportLine_(s, listingId, email, role) {
+  var link = reportLink_(s, listingId, email, role);
+  return link ? '<p style="font-size:13px">Something wrong? ' + a_(link, 'Report a problem') + '. We won\'t tell the other person who reported it.</p>' : '';
+}
 function requestLink_(s, listingId) { var v = {}; v[PH.LISTING] = listingId; v[PH.EMAIL] = ''; return fill_(s[SETTING.REQUEST_TEMPLATE], v); }
 
 /* ============================== Photo helpers ============================== */
@@ -923,6 +1153,19 @@ function summary_(row) {
     ['Price', Number(row['Price ($)']) === 0 ? 'Free' : '$' + row['Price ($)']],
     ['Area', row['Area']], ['Size (in)', size || 'not given'],
     ['Available', fmt_(row['Available from']) + ' to ' + fmt_(row['Pick up by'])]]);
+}
+
+function sheetLine_() {
+  var url = ''; try { url = SpreadsheetApp.getActive().getUrl(); } catch (e) {}
+  return url ? p_('Open the sheet: ' + a_(url, 'Furniture board, Reports tab')) : '';
+}
+
+/** Email to the team: the Team contact email on Settings, or the sheet owner if that is empty. */
+function teamMail_(subject, html) {
+  var team = String(settings_()[SETTING.TEAM_EMAIL] || '').trim();
+  if (!/@/.test(team)) { try { team = Session.getEffectiveUser().getEmail(); } catch (e) { team = ''; } }
+  if (!/@/.test(team)) return;
+  MailApp.sendEmail({ to: team, subject: subject.replace(/'/g, '\u2019'), htmlBody: html, name: MAIL_NAME });
 }
 
 function mail_(to, subject, html, replyTo) {

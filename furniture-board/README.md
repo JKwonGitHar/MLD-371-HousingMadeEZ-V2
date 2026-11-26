@@ -19,20 +19,22 @@
 
 ## Connect it to the website
 
-The furniture page reads its settings from `website/assets/furniture-config.js`. Fill in three links from the Google Sheet:
+The furniture page reads its settings from `website/assets/furniture-config.js`. Fill in these links from the Google Sheet:
 
 | In `furniture-config.js` | Where to find it |
 |---|---|
 | `csvUrl` | The link from **File → Share → Publish to web** for the **Public** tab, as **Comma-separated values (.csv)** |
 | `requestTemplate` | Settings tab, the value next to **Request link template** |
 | `sellFormUrl` | Settings tab, the value next to **Sell form link** |
+| `reportTemplate` | Settings tab, the value next to **Report link template** (leave empty to hide the Report links) |
 
 Once those are filled in, the furniture page:
 
 - shows real listings from the Public tab;
 - marks items "On hold" or "Reserved" while a request is open;
 - gives each available item a **Request this item** button that opens the request form with the listing ID and the student's signed-in Harvard email already filled in;
-- shows the Google sell form on the **Sell something** tab.
+- shows the Google sell form on the **Sell something** tab;
+- adds a **Report** link to each listing and a **Report a problem** link above the board.
 
 New posts take a few minutes to appear, because Google refreshes published sheets every few minutes. If the sheet can't be reached, or `csvUrl` is empty, the page shows the sample listings.
 
@@ -61,6 +63,34 @@ What the script does with each upload:
 
 Uploads are stored in a folder in the Google Drive of the account that owns the form, and they count toward that account's storage. With upload questions, sellers must sign in to Google to post. The text **Photo link** question still works for anyone who would rather paste a link. If a Harvard Google account owns the sheet and Harvard blocks "anyone with the link" sharing, photos will stay private and the website will show the category icon instead.
 
+## Report a problem
+
+Every listing on the website has a **Report** link, and there is a general **Report a problem** link above the board. The confirmation, request and introduction emails carry the same link. Each opens the **Report a problem** form with the listing ID and the student's Harvard email already filled in. The student picks a reason, says what happened, and says whether they are the buyer, the seller or someone else.
+
+What the script does with a report:
+
+| Situation | What happens |
+|---|---|
+| Any report | New row on the private **Reports** tab as **New**. The team gets an email with the details and the reporter gets a copy. |
+| Reason is a scam or rude, threatening or unsafe behavior | The listing is **Under review** straight away, so it drops off the website. The seller is told it's paused, but not why or by whom. |
+| Two different students report the same listing | Same as above. Change the number on the Settings tab. |
+| The same student reports the same listing again | Added to their first report, so it doesn't count twice. |
+| The seller reports the buyer on their own listing | The team is told; the listing is not paused. |
+| No listing ID (for example, a website problem) | Recorded and sent to the team. |
+
+**Reviewing a paused listing.** Look at the report on the Reports tab, then use one of these from the **Furniture board** menu:
+
+- **Restore a listing after review** puts it back on the board, with any open request kept, and tells the seller.
+- **Remove a listing after review** takes it off for good, cancels any open request (the buyer is told not to send money), makes the photos private, and tells the seller.
+
+Both mark the listing's open reports **Resolved**. For a report that didn't pause anything, set its **Status** to **Resolved** or **Dismissed** with the dropdown and add a note in **Team notes**.
+
+**Who gets the team email.** Reports go to **Team contact email** on the Settings tab. If that's empty, they go to the Google account that owns the sheet.
+
+**Turning it on in an existing sheet.** Paste the newest `Code.gs` into Apps Script and run **setup** again. Setup keeps your data, adds the Reports tab and the Report form, and puts the form's links on the Settings tab. Then copy **Report link template** into `reportTemplate` in `website/assets/furniture-config.js`.
+
+**Optional screenshot question.** Like photos, upload questions have to be added by hand. If you want one, add a **File upload** question titled exactly `Screenshot (optional)` to the Report form. Screenshots stay private; they are only renamed to the report ID.
+
 ## How it works
 
 | Step | What happens | Who is emailed |
@@ -88,6 +118,7 @@ You can change these timings on the Settings tab. The **Dashboard** tab counts l
 - **Manage links:** the links in emails contain a private code, so only the seller can change a listing and only the buyer can cancel their request. Don't forward those emails.
 - **Harvard check:** the forms only accept Harvard addresses, by checking the ending. If the sheet belongs to a Harvard Google Workspace account, set *Require Harvard Google sign-in* to **Yes** on the Settings tab before running setup; Google then confirms each person's address.
 - **Log tab:** records what happened by ID only, with no names or emails.
+- **Reports:** the Reports tab holds the reporter's email, so it's private like Listings. The person who was reported is never told who reported them, and the Log records report IDs only.
 - **Photos:** uploaded photos are public by link while the listing is on the board, and private again once it ends. Sellers are asked not to include people or anything that shows their address.
 
 ## Limits and fixes
@@ -98,4 +129,4 @@ You can change these timings on the Settings tab. The **Dashboard** tab counts l
 
 ## Testing
 
-`test/harness.js` runs the whole flow against simulated Google services: setup, posting, photo uploads, requests, confirm, decline, cancel, handoff, reminders, expiry, and attempts to act without the right code. Run it with `node test/harness.js`; it doesn't touch Google.
+`test/harness.js` runs the whole flow against simulated Google services: setup, posting, photo uploads, reports, requests, confirm, decline, cancel, handoff, reminders, expiry, and attempts to act without the right code. Run it with `node test/harness.js`; it doesn't touch Google.

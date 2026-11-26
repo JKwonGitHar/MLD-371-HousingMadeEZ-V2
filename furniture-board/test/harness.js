@@ -10,7 +10,7 @@ class Range {
   setFormula(f) { this.sheet.put(this.r, this.c, f); return this; }
   getSheet() { return this.sheet; }
 }
-['setFontWeight', 'setBackground', 'setFontColor', 'setFontSize', 'setWrap'].forEach(m => Range.prototype[m] = function () { return this; });
+['setFontWeight', 'setBackground', 'setFontColor', 'setFontSize', 'setWrap', 'setDataValidation'].forEach(m => Range.prototype[m] = function () { return this; });
 class Sheet {
   constructor(name) { this.name = name; this.data = []; this.formUrl = null; }
   getName() { return this.name; } setName(n) { this.name = n; return this; }
@@ -22,13 +22,13 @@ class Sheet {
     return new Range(this, a, b, c || 1, d || 1);
   }
   appendRow(row) { const r = this.getLastRow() + 1; row.forEach((x, j) => this.put(r, j + 1, x)); }
-  setFrozenRows() {} setColumnWidth() {} setRowHeight() {}
+  setFrozenRows() {} setColumnWidth() {} setRowHeight() {} clear() { this.data = []; }
   deleteRow(r) { this.data.splice(r - 1, 1); }
   getFormUrl() { return this.formUrl; }
 }
 class Spreadsheet {
   constructor() { this.sheets = [new Sheet('Sheet1')]; }
-  getId() { return 'SS1'; }
+  getId() { return 'SS1'; } getUrl() { return 'https://docs.google.com/spreadsheets/d/SS1/edit'; }
   getSheetByName(n) { return this.sheets.find(s => s.name === n) || null; }
   insertSheet(n) { const s = new Sheet(n); this.sheets.push(s); return s; }
   getSheets() { return this.sheets; } setActiveSheet() {}
@@ -62,6 +62,7 @@ function makeForm(title) {
   forms[id] = f; return f;
 }
 const mails = []; let uuid = 0; let mm = 0;
+const OWNER = 'owner@gmail.com';   // the account that runs the script (team emails go here when no team email is set)
 // Drive files uploaded through the Sell form (only the ones the test creates exist).
 const driveFiles = {};
 function upload(id, name) { driveFiles[id] = { name, access: 'PRIVATE', getName() { return this.name; }, setName(n) { this.name = n; return this; },
@@ -69,7 +70,8 @@ function upload(id, name) { driveFiles[id] = { name, access: 'PRIVATE', getName(
 const props = {};
 const ctx = {
   console, Date, Math, JSON, String, Number, Object, Array, Error, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent, RegExp,
-  SpreadsheetApp: { getActive: () => ss, openById: () => ss, flush() {}, getUi() { throw new Error('no ui'); } },
+  SpreadsheetApp: { getActive: () => ss, openById: () => ss, flush() {}, getUi() { throw new Error('no ui'); },
+    newDataValidation() { const b = { requireValueInList() { return b; }, build() { return b; } }; return b; } },
   FormApp: { create: makeForm, openById: id => { if (!forms[id]) throw new Error('gone'); return forms[id]; },
     openByUrl: url => forms[url.match(/FORM\d+/)[0]],
     createTextValidation() { const b = { setHelpText() { return b; }, requireTextMatchesPattern(p) { b.p = p; return b; }, requireNumberGreaterThanOrEqualTo() { return b; }, build() { return b; } }; return b; },
@@ -82,7 +84,7 @@ const ctx = {
     Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK', PRIVATE: 'PRIVATE' }, Permission: { VIEW: 'VIEW', NONE: 'NONE' } },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
   Utilities: { getUuid: () => ('abcdef12-3456-7890-abcd-' + String(++uuid).padStart(12, '0')), formatDate: d => d.toISOString().slice(0, 10) },
-  Session: { getScriptTimeZone: () => 'America/New_York' }
+  Session: { getScriptTimeZone: () => 'America/New_York', getEffectiveUser: () => ({ getEmail: () => OWNER }) }
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(__dirname + '/../Code.gs', 'utf8'), ctx);
@@ -112,14 +114,14 @@ let pass = 0; const ok = (c, m) => { assert.ok(c, m); pass++; console.log('  ✓
 console.log('Setup');
 ctx.setup();
 ok(['How to use', 'Listings', 'Requests', 'Public', 'Dashboard', 'Settings', 'Log', 'Sell responses', 'Request responses', 'Update responses'].every(n => tab(n)), 'all tabs exist, Sheet1 reused');
-ok(!tab('Sheet1') && Object.keys(forms).length === 3, 'three forms created');
+ok(!tab('Sheet1') && Object.keys(forms).length === 4 && tab('Reports') && tab('Report responses'), 'four forms created, including Report a problem');
 const S = ctx.settings_();
 ok(S['Request link template'].includes('XLISTINGIDX'), 'request link template saved');
 ok(S['Update link: Confirm the request'].includes('xemailx%40harvard.edu'), 'update templates saved with placeholders');
 ok(ctx.ScriptApp.triggers.length === 2, 'two triggers installed');
 ok(tab('Public').data[0][0].startsWith('=QUERY(Listings!A:U'), 'Public tab is a query of public columns only');
 ctx.setup();
-ok(Object.keys(forms).length === 3 && ctx.ScriptApp.triggers.length === 2 && rowsOf('Settings').filter(r => r.Setting === 'Sell form link').length === 1, 'running setup again repairs without duplicating');
+ok(Object.keys(forms).length === 4 && ctx.ScriptApp.triggers.length === 2 && rowsOf('Settings').filter(r => r.Setting === 'Sell form link').length === 1, 'running setup again repairs without duplicating');
 
 // ---------- 2. posting ----------
 console.log('Posting');
@@ -135,7 +137,8 @@ ok(L[0]['Request link'].includes('F-001') && !/XLISTINGIDX|xemailx/.test(L[0]['R
 ok(S['Request link template'].includes('xemailx%40harvard.edu'), 'request template can prefill the signed-in email');
 ok(last().to === 'sam@hks.harvard.edu' && /live/.test(last().subject), 'seller gets a confirmation email');
 const sellerLinks = linksIn(last().htmlBody);
-ok(sellerLinks.length === 2 && answersFromLink(sellerLinks[0])[Q.EMAIL] === 'sam@hks.harvard.edu', 'confirmation has manage links prefilled with the seller email');
+ok(sellerLinks.length === 3 && answersFromLink(sellerLinks[0])[Q.EMAIL] === 'sam@hks.harvard.edu', 'confirmation has manage links prefilled with the seller email');
+ok(answersFromLink(sellerLinks[2])[Q.ROLE] === ctx.ROLE.SELLER && answersFromLink(sellerLinks[2])[Q.LISTING_ID] === 'F-001', 'confirmation has a Report a problem link prefilled for the seller');
 submit('Sell responses', Object.assign({}, sell, { [Q.ITEM]: '=HYPERLINK("http://evil","x")', [Q.EMAIL]: 'pat@college.harvard.edu', [Q.NAME]: 'Pat', [Q.PHOTO]: 'javascript:alert(1)' }));
 L = rowsOf('Listings');
 ok(L[1].Item.startsWith("'=") && L[1]['Photo link'] === '', 'formula-looking text is stored as text; unsafe photo link dropped');
@@ -265,11 +268,74 @@ ctx.removeSampleListings();
 ok(rowsOf('Listings').length === beforeL && !rowsOf('Listings').some(r => r['Seller name'] === 'Sample seller'), 'remove deletes every sample listing and nothing else');
 ok(!rowsOf('Requests').some(r => SL.some(x => x['Listing ID'] === r['Listing ID'])), 'requests for samples are removed too');
 
+// ---------- 4c. report a problem ----------
+console.log('Report a problem');
+const RS = ctx.REASON, RO = ctx.ROLE, S2 = ctx.settings_();
+ok(S2['Report link template'].includes('XLISTINGIDX') && S2['Report link template'].includes('xemailx%40harvard.edu'), 'report link template saved for the website');
+ok(answersFromLink(linksIn(introB.htmlBody).pop())[Q.ROLE] === RO.BUYER && answersFromLink(linksIn(introS.htmlBody).pop())[Q.ROLE] === RO.SELLER, 'introduction emails carry a report link for each person');
+const report = (id, email, reason, role, details) => submit('Report responses', { [Q.LISTING_ID]: id, [Q.EMAIL]: email, [Q.REASON]: reason, [Q.ROLE]: role || RO.OTHER, [Q.DETAILS]: details || 'details' });
+const L_ = id => rowsOf('Listings').find(r => r['Listing ID'] === id);
+const P_ = () => rowsOf('Reports');
+submit('Sell responses', Object.assign({}, sell, { [Q.ITEM]: 'Bookcase', [Q.EMAIL]: 'ken@hks.harvard.edu', [Q.NAME]: 'Ken', [Q.UPLOAD]: '', [Q.PHOTO]: '' }));
+const kid = rowsOf('Listings').find(r => r.Item === 'Bookcase')['Listing ID'];
+mm = mails.length;
+report(kid.toLowerCase(), 'ann@hks.harvard.edu', RS.WRONG_INFO, RO.OTHER, 'The dates are wrong');
+ok(P_().length === 1 && P_()[0]['Report ID'] === 'P-001' && P_()[0].Status === 'New' && P_()[0]['Listing ID'] === kid && P_()[0].Item === 'Bookcase', 'report P-001 recorded (listing ID case-insensitive)');
+ok(L_(kid).Status === 'Available', 'one low-risk report does not pause the listing');
+ok(mails.slice(mm).some(m => m.to === OWNER && /Report P-001/.test(m.subject) && !/paused/i.test(m.subject)), 'team is emailed (sheet owner when no team email is set)');
+ok(mails.slice(mm).some(m => m.to === 'ann@hks.harvard.edu' && /We got your report/.test(m.subject)), 'reporter gets a copy');
+ok(!mails.slice(mm).some(m => m.to === 'ken@hks.harvard.edu'), 'seller is not told about a single low-risk report');
+report(kid, 'ann@hks.harvard.edu', RS.NO_SHOW, RO.OTHER, 'Also no reply');
+ok(P_().length === 1 && /Also no reply/.test(P_()[0].Details) && L_(kid).Status === 'Available', 'a second report from the same student is added to the first, not counted twice');
+mm = mails.length;
+report(kid, 'bea@hks.harvard.edu', RS.NOT_AS_DESCRIBED);
+ok(L_(kid).Status === 'Under review' && P_()[1]['Action taken'] === 'Listing paused automatically', 'two different students reporting pauses the listing');
+const pausedMail = mails.slice(mm).find(m => m.to === 'ken@hks.harvard.edu');
+ok(pausedMail && /paused/.test(pausedMail.subject) && !/ann|bea/.test(pausedMail.htmlBody), 'seller told the listing is paused, without who reported it');
+ok(mails.slice(mm).some(m => m.to === OWNER && /^\[Listing paused\]/.test(m.subject)), 'team email says the listing was paused');
+ok(!/Under review/.test(tab('Public').data[0][0].split('select')[1].replace(/T = '(Available|Requested|Reserved)'/g, '')), 'paused listings drop off the Public tab');
+mm = mails.length;
+submit('Request responses', reqAns(kid, 'gus@hks.harvard.edu'));
+ok(/no longer available/.test(mails[mm].htmlBody) && L_(kid).Status === 'Under review', 'a paused listing cannot be requested');
+ok(/restored \(Available\)/.test(ctx.reviewListing_(kid, 'restore')) && L_(kid).Status === 'Available', 'team restores the listing');
+ok(P_().filter(r => r['Listing ID'] === kid).every(r => r.Status === 'Resolved' && r['Action taken'] === 'Listing restored'), 'its reports are marked Resolved');
+ok(/isn't paused/.test(ctx.reviewListing_(kid, 'restore')), 'restoring a listing that is not paused does nothing');
+
+// serious report on a listing with a pending request
+submit('Sell responses', Object.assign({}, sell, { [Q.ITEM]: 'TV', [Q.EMAIL]: 'max@hks.harvard.edu', [Q.NAME]: 'Max', [Q.UPLOAD]: '', [Q.PHOTO]: '' }));
+const tv = rowsOf('Listings').find(r => r.Item === 'TV')['Listing ID'];
+mm = mails.length;
+submit('Request responses', reqAns(tv, 'dan@hks.harvard.edu'));
+const maxMail = mails.slice(mm).find(m => m.to === 'max@hks.harvard.edu');
+report(tv, 'dan@hks.harvard.edu', RS.SCAM, RO.BUYER, 'Seller asked for a $200 wire deposit');
+ok(L_(tv).Status === 'Under review', 'a scam report pauses the listing straight away');
+ok(mails.some(m => m.to === 'dan@hks.harvard.edu' && /don't send money/.test(m.htmlBody)), "scam reporter is told not to send money");
+submit('Update responses', answersFromLink(linksIn(maxMail.htmlBody).find(u => answersFromLink(u)[Q.ACTION] === A.CONFIRM)));
+ok(L_(tv).Status === 'Under review' && rowsOf('Requests').find(r => r['Listing ID'] === tv).Status === 'Pending', 'seller cannot confirm while the listing is paused');
+mm = mails.length;
+ok(/removed and its request is cancelled/.test(ctx.reviewListing_(tv, 'remove')), 'team removes the listing');
+ok(L_(tv).Status === 'Removed by team' && rowsOf('Requests').find(r => r['Listing ID'] === tv).Status === 'Cancelled', 'listing removed and the pending request cancelled');
+ok(mails.slice(mm).some(m => m.to === 'dan@hks.harvard.edu' && /send the seller any money/.test(m.htmlBody)) && !mails.slice(mm).some(m => /dan@/.test(m.htmlBody)), 'buyer warned; reporter not named in any email');
+
+// cases that should not pause
+submit('Sell responses', Object.assign({}, sell, { [Q.ITEM]: 'Chair', [Q.EMAIL]: 'ola@hks.harvard.edu', [Q.NAME]: 'Ola', [Q.UPLOAD]: '', [Q.PHOTO]: '' }));
+const ch = rowsOf('Listings').find(r => r.Item === 'Chair')['Listing ID'];
+report(ch, 'ola@hks.harvard.edu', RS.SCAM, RO.SELLER, 'The buyer sent a fake payment screenshot');
+ok(L_(ch).Status === 'Available', "a seller's report about a buyer doesn't pause their own listing");
+mm = mails.length;
+report('', 'pia@hks.harvard.edu', RS.WEBSITE, RO.OTHER, 'The sell form will not load');
+ok(P_().slice(-1)[0]['Listing ID'] === '' && mails.slice(mm).some(m => m.to === OWNER), 'a website problem (no listing) is recorded and sent to the team');
+const nP = P_().length;
+report(ch, 'someone@gmail.com', RS.SCAM);
+ok(P_().length === nP && L_(ch).Status === 'Available', 'reports from non-Harvard emails are ignored');
+ok(tab('Dashboard').data.some(r => String(r[1]).startsWith('=COUNTIF(Reports!E:E')) && ctx.REPORT_COLS.indexOf('Reason') === 4, 'dashboard counts reports by reason (column E)');
+ok(!/@/.test(JSON.stringify(tab('Log').data)), 'log still has no email addresses');
+
 // ---------- 5. privacy ----------
 console.log('Privacy');
 const logText = JSON.stringify(tab('Log').data);
 ok(!/@/.test(logText), 'log has no email addresses');
-ok(mails.every(m => m.to.split(',').every(a => /harvard\.edu$/.test(a))), 'every email went to a Harvard address');
+ok(mails.every(m => m.to === OWNER || m.to.split(',').every(a => /harvard\.edu$/.test(a))), 'every email went to a Harvard address (or the team)');
 ok(mails.every(m => !/XLISTINGIDX|XCODEX|xemailx/.test(m.htmlBody)), 'no unfilled placeholders in any email');
 const dash = tab('Dashboard').data;
 ok(dash.some(r => r[0] === 'Completed' && String(r[1]).startsWith('=COUNTIF(Listings!T:T')), 'dashboard counts listings by the Status column (T)');
