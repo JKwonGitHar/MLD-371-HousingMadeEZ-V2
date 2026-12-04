@@ -3,12 +3,12 @@
    Leave csvUrl empty to keep showing the sample listings. */
 window.HME_FURNITURE = {
   // Google Sheet: File > Share > Publish to web > choose the "Public" tab > Comma-separated values (.csv) > Publish
-  csvUrl: "https://docs.google.com/spreadsheets/d/e/2PACX-1vS_ReTjxmBH14k4TPaf6dK_W71izKhlNxixbuaCM0yXSt35J_0gRBwQeo7vSzsoUCm4OO-hKyakbKFB/pub?gid=1740663081&single=true&output=csv",
+  csvUrl: "https://docs.google.com/spreadsheets/d/e/2PACX-1vROV7_qSLSnxSxKVMpvCn23lVKT0Zf1djx9MqSMBRQY3lservLvw6a9yH4fFe0fhu0i2-WcA76jl1WG/pub?gid=1097807031&single=true&output=csv",
   // Google Sheet, Settings tab: the value next to "Request link template"
-  requestTemplate: "https://docs.google.com/forms/d/e/1FAIpQLSdrPxP8cI3TVbH8V-E2_StDAnsAEMKONm_92heLwYIa1EfEfw/viewform?usp=pp_url&entry.1988327658=XLISTINGIDX&entry.907857815=xemailx%40harvard.edu",
+  requestTemplate: "https://docs.google.com/forms/d/e/1FAIpQLSetU7o2EduufNyG3CR2ni6CoBPumV9jbT-9RsLXnc9xhBLlnA/viewform?usp=pp_url&entry.46842280=XLISTINGIDX&entry.1072692635=xemailx%40harvard.edu",
   // Google Sheet, Settings tab: the value next to "Sell form link"
-  sellFormUrl: "https://docs.google.com/forms/d/e/1FAIpQLSd3pn8juBckfLzrI_cP_YL-H6mK4yAJbZ0uYWHbtUWu33MX1Q/viewform",
+  sellFormUrl: "https://docs.google.com/forms/d/e/1FAIpQLScGupX8btV8GQvGQoov3rV13ceP3tE0-mpqVPA9HbRCftXryA/viewform",
   // Google Sheet, Settings tab: the value next to "Report link template" (after running setup with the newest Code.gs).
   // Leave empty to hide the "Report" links.
-  reportTemplate: "https://docs.google.com/forms/d/e/1FAIpQLSfIIIc78RH-TQ3vsnFR_O61OOLXkmODEfOH8TLsgOxXLyLtSw/viewform?usp=pp_url&entry.1279045371=XLISTINGIDX&entry.1906293269=xemailx%40harvard.edu"
+  reportTemplate: "https://docs.google.com/forms/d/e/1FAIpQLSeSSE6PIWsEk4P5jyKQzR8yEs-f6UZY-IHDHdvpdQmmMx_9pQ/viewform?usp=pp_url&entry.1408116106=XLISTINGIDX&entry.1546231832=xemailx%40harvard.edu"
 };
